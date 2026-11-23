@@ -1,0 +1,11 @@
+services:
+  migrate:
+    image: migrate/migrate:v4.18.3
+    network_mode: "container:shop-j19"
+    volumes:
+      - ./migrations:/migrations:ro
+    entrypoint:
+      - migrate
+      - -path=/migrations
+      - -database
+      - postgres://shop:local_shop@127.0.0.1:5432/${J19_DB:-shop}?sslmode=disable

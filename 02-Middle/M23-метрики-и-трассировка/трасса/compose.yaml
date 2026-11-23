@@ -1,0 +1,17 @@
+services:
+  traces:
+    image: cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
+    ports:
+      - "127.0.0.1:16686:16686"
+  price:
+    build: .
+    environment:
+      ROLE: price
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://traces:4318
+  shop:
+    build: .
+    environment:
+      ROLE: shop
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://traces:4318
+    ports:
+      - "127.0.0.1:8092:8080"

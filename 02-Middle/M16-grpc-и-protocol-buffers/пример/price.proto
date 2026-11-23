@@ -1,0 +1,15 @@
+syntax = "proto3";
+package prices.v1;
+option go_package = "example.com/prices/gen;price";
+
+service Prices {
+  rpc GetPrices(PricesRequest) returns (PricesReply);
+}
+
+message PricesRequest { repeated string sku = 1; }
+message Price {
+  string sku = 1;
+  int64 amount_kopecks = 2;
+  bool found = 3;
+}
+message PricesReply { repeated Price prices = 1; }

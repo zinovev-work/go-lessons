@@ -1,0 +1,8 @@
+services:
+  docs:
+    image: swaggerapi/swagger-ui:v5.17.14
+    environment:
+      URL: ./openapi.yaml
+      VALIDATOR_URL: none
+    volumes:
+      - ./openapi.yaml:/usr/share/nginx/html/openapi.yaml:ro

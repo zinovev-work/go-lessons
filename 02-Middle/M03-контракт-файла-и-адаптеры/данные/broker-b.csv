@@ -1,0 +1,5 @@
+id;account;kind;date;cash_kopecks;fee_kopecks;quantity;symbol;unit_price_kopecks
+1;P1;deposit;2025-02-01;100000;0;0;;0
+2;P1;buy;2025-02-03;-30000;30;3;AAA;10000
+3;P1;sell;2025-02-10;12000;12;1;AAA;12000
+1;P2;deposit;2025-02-01;50000;0;0;;0

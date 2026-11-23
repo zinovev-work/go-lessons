@@ -1,0 +1,37 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: local_shop
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U shop -d shop"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+    volumes:
+      - shop-data:/var/lib/postgresql/data
+      - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgres://shop:local_shop@db:5432/shop?sslmode=disable
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+  check:
+    profiles: ["test"]
+    build:
+      context: .
+      target: build
+    command: ["go", "test", "-v", "-count=1", "./..."]
+    environment:
+      SHOP_TEST_DSN: postgres://shop:local_shop@db:5432/shop?sslmode=disable
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  shop-data: {}

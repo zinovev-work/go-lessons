@@ -1,0 +1,27 @@
+{
+  "currency": "RUB",
+  "quotes": [
+    {
+      "symbol": "AAA",
+      "date": "2025-02-28",
+      "price_kopecks": 11000
+    }
+  ],
+  "dividends": [
+    {
+      "symbol": "AAA",
+      "record_date": "2025-02-07",
+      "payment_date": "2025-03-05",
+      "status": "announced",
+      "per_share_kopecks": 100
+    }
+  ],
+  "cash_statement": [
+    {
+      "account": "P1",
+      "date": "2025-03-06",
+      "kind": "dividend",
+      "cash_kopecks": 300
+    }
+  ]
+}

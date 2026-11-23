@@ -1,0 +1,5 @@
+FROM prom/prometheus:v3.3.1 AS prometheus
+COPY prometheus.yml catalog.rules.yml /etc/prometheus/
+
+FROM grafana/grafana:11.6.1 AS grafana
+COPY datasource.yml /etc/grafana/provisioning/datasources/course.yml

@@ -1,0 +1,105 @@
+openapi: 3.0.3
+info: {title: Investor, version: '1'}
+servers: [{url: /}]
+paths:
+  /portfolios:
+    get:
+      operationId: list
+      description: Порядок по id как по строке. Сначала фильтр, затем страница.
+      parameters:
+        - {name: currency, in: query, schema: {type: string}, description: Точное совпадение валюты}
+        - {name: after, in: query, schema: {type: string}, description: Исключительная нижняя граница id}
+        - {name: limit, in: query, schema: {type: integer, default: 2, minimum: 1, maximum: 50}}
+      responses:
+        '200':
+          description: Пустой next завершает обход
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Portfolio'}}
+                  next: {type: string}
+        '400': {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/New'}
+            example: {id: P3, name: Учебный, currency: USD}
+      responses:
+        '201':
+          description: Новый пустой счёт
+          headers:
+            Location: {required: true, schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Portfolio'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+  /portfolios/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: portfolio
+      responses:
+        '200': {$ref: '#/components/responses/One'}
+        '404': {$ref: '#/components/responses/Problem'}
+    patch:
+      operationId: rename
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string, pattern: '\S'}
+      responses:
+        '200': {$ref: '#/components/responses/One'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: remove
+      description: При наличии операций отказ has_operations. История сохраняется.
+      responses:
+        '204': {description: Пустой счёт удалён. Тела нет.}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+components:
+  schemas:
+    New:
+      type: object
+      required: [id, name, currency]
+      properties:
+        id: {type: string, pattern: '^P[0-9]+$'}
+        name: {type: string, pattern: '\S'}
+        currency: {type: string, enum: [RUB, USD]}
+    Portfolio:
+      allOf:
+        - {$ref: '#/components/schemas/New'}
+        - type: object
+          required: [cash_kopecks, aaa]
+          properties:
+            cash_kopecks: {type: integer, format: int64}
+            aaa: {type: integer, format: int64}
+  responses:
+    One:
+      description: Снимок портфеля
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Portfolio'}
+    Problem:
+      description: Машинный код причины
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties: {code: {type: string}}

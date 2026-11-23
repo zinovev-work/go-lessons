@@ -1,0 +1,7 @@
+account,id,cents
+P1,salary,124000
+P1,rent,-47000
+P2,tax,-12345
+P2,refund,1875
+P1,fee,-230
+P2,interest,500

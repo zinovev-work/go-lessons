@@ -1,0 +1,22 @@
+services:
+  shop:
+    environment:
+      TRANSPORT: grpc
+      PROPAGATE: ${PROPAGATE:-on}
+    depends_on: [price]
+  price:
+    environment:
+      TRANSPORT: grpc
+      PRICE_DELAY: ${PRICE_DELAY:-150ms}
+  prometheus:
+    build:
+      context: .
+      dockerfile: Dockerfile.metrics
+      target: prometheus
+    ports: ["127.0.0.1:9091:9090"]
+  grafana:
+    build:
+      context: .
+      dockerfile: Dockerfile.metrics
+      target: grafana
+    ports: ["127.0.0.1:3000:3000"]

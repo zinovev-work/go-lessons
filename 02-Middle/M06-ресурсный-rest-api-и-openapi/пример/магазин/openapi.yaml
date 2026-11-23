@@ -1,0 +1,66 @@
+openapi: 3.0.3
+info: {title: Marketplace, version: '1'}
+servers: [{url: /}]
+paths:
+  /products/{sku}:
+    get:
+      operationId: product
+      parameters:
+        - {name: sku, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Карточка
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sku, price_kopecks, stock]
+                properties:
+                  sku: {type: string}
+                  price_kopecks: {type: integer, format: int64, minimum: 0}
+                  stock: {type: integer, minimum: 0}
+              example: {sku: A, price_kopecks: 135, stock: 10}
+        '404': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /orders:
+    post:
+      operationId: order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sku, quantity]
+              properties:
+                sku: {type: string, minLength: 1}
+                quantity: {type: integer, format: int64, minimum: 1}
+            example: {sku: A, quantity: 1}
+      responses:
+        '201':
+          description: Заказ создан
+          headers:
+            Location: {required: true, schema: {type: string}, description: Путь заказа}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [order_id]
+                properties:
+                  order_id: {type: integer, format: int64, minimum: 1}
+              example: {order_id: 1}
+        '400': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+components:
+  responses:
+    Problem:
+      description: Причина отказа в поле code
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code: {type: string}

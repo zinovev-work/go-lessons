@@ -1,0 +1,6 @@
+syntax = "proto3";
+package history;
+message Price {
+  int64 minor = 1;
+  string legacy_label = 2;
+}

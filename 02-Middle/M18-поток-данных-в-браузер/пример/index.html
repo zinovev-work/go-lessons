@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><title>Остаток по подписке</title>
+<label>Артикул <select id="sku"><option>A</option><option>B</option></select></label>
+<output id="stock"></output><pre id="history"></pre>
+<script>
+const sku = document.querySelector("#sku"), stock = document.querySelector("#stock");
+const historyLog = document.querySelector("#history");
+let active;
+function subscribe() {
+  if (active) active.close();
+  let version;
+  const source = new EventSource("/events?sku=" + encodeURIComponent(sku.value));
+  active = source;
+  stock.textContent = "ожидаем снимок";
+  function receive(event) {
+    if (source !== active) return;
+    const item = JSON.parse(event.data);
+    if (item.SKU !== sku.value) return;
+    if (event.type === "update") {
+      if (item.Version <= version) return;
+      if (item.Version !== version + 1) {
+        historyLog.textContent += "пропуск после " + version + "\n";
+        subscribe();
+        return;
+      }
+    }
+    version = item.Version;
+    stock.textContent = item.Amount;
+    historyLog.textContent += [event.type, item.SKU, version, item.Amount].join(" ") + "\n";
+  }
+  source.addEventListener("snapshot", receive);
+  source.addEventListener("update", receive);
+  source.onerror = () => { if (source === active) stock.textContent = "переподключение"; };
+}
+sku.onchange = subscribe;
+subscribe();
+</script></html>
