@@ -1,4 +1,4 @@
-"""Из корня учебной копии. Для живого стенда нужны зависимости проверки M20."""
+"""Из корня учебной копии. Для живого стенда нужны зависимости проверки M29."""
 
 import argparse
 import concurrent.futures
@@ -18,11 +18,11 @@ from http.client import HTTPException
 from budget import valid_response
 
 
-PORT = int(os.environ.get("M20_PORT_8080", 8080))
+PORT = int(os.environ.get("M29_PORT_8080", 8080))
 
 
 def middle(root):
-    path = root / "labs/m20/check.py"
+    path = root / "labs/m29/check.py"
     spec = importlib.util.spec_from_file_location("middle_check", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -126,16 +126,16 @@ def check_stock(sql, rows, original):
 
 
 def run(root, folder):
-    m20 = middle(root)
+    m29 = middle(root)
     folder.mkdir(parents=True, exist_ok=False)
-    lab = root / "labs/j22"
-    with tempfile.TemporaryDirectory() as tmp, m20.database() as (sql, dsn):
+    lab = root / "labs/j29"
+    with tempfile.TemporaryDirectory() as tmp, m29.database() as (sql, dsn):
         binary = Path(tmp) / "shop"
         subprocess.run(["go", "build", "-o", binary, "."], check=True, cwd=lab)
         for file in ("schema.sql", "orders.sql", "attempts.sql"):
             sql((lab / file).read_text())
         sql("INSERT INTO products VALUES ('S1',12500,100)")
-        with m20.serving(binary, PORT, dsn):
+        with m29.serving(binary, PORT, dsn):
             for name in ("before", "slow"):
                 sql(
                     "TRUNCATE attempts,api_orders RESTART IDENTITY; UPDATE products SET stock=100 WHERE sku='S1'"

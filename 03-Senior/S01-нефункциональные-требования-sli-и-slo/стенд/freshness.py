@@ -1,10 +1,10 @@
-"""Сверка SLI с фактическими строками оценки M10. Запуск из корня инвестора."""
+"""Сверка SLI с фактическими строками оценки M12. Запуск из корня инвестора."""
 
 import subprocess
 
-query = """.read labs/m10/valuation.sql
+query = """.read labs/m12/valuation.sql
 SELECT account,day,shares,coalesce(quote_day,'?'),coalesce(total,'?')
-FROM valued WHERE edition='M05' ORDER BY account,day;
+FROM valued WHERE edition='M07' ORDER BY account,day;
 """
 out = subprocess.run(
     ["sqlite3", "-batch", "-bail", ":memory:"],

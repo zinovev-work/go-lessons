@@ -1,112 +1,116 @@
 package main
 
 import (
-	"bufio"
-	"embed"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
+	"net/http/httptest"
 	"os"
-	"path"
-	"strings"
+	"sync/atomic"
 )
 
-//go:embed skills/*/SKILL.md
-var content embed.FS
-
-type skill struct {
-	name        string
-	description string
-	file        string
+type answer struct {
+	topic string
+	good  bool
 }
 
-func discover(name string) (skill, error) {
-	file := path.Join("skills", name, "SKILL.md")
-	f, err := content.Open(file)
-	if err != nil {
-		return skill{}, err
-	}
-	defer f.Close()
-	scanner := bufio.NewScanner(f)
-	if !scanner.Scan() || scanner.Text() != "---" {
-		return skill{}, errors.New("skill has no metadata block")
-	}
-	for scanner.Scan() {
-		if scanner.Text() == "---" {
-			break
+func shadow(count, bad int) []answer {
+	out := make([]answer, 0, count)
+	for i := range count {
+		topic := "regular"
+		if i < count/5 {
+			topic = "new-topic"
 		}
-		if description, ok := strings.CutPrefix(scanner.Text(), "description: "); ok {
-			return skill{name: name, description: description, file: file}, nil
-		}
+		out = append(out, answer{topic: topic, good: i >= bad})
 	}
-	return skill{}, errors.New("skill has no description")
+	return out
 }
 
-func selectSkill(skills []skill, kind string) (string, bool, error) {
-	for _, metadata := range skills {
-		if strings.HasSuffix(metadata.description, "пометкой "+kind+".") {
-			full, err := content.ReadFile(metadata.file)
-			if err != nil {
-				return "", false, err
-			}
-			if !strings.Contains(string(full), "go test ./...") {
-				return "", false, errors.New("selected skill lacks its test step")
-			}
-			return metadata.name, true, nil
+func quality(data []answer, topic string) (good, count int) {
+	for _, a := range data {
+		if topic != "" && a.topic != topic {
+			continue
+		}
+		count++
+		if a.good {
+			good++
 		}
 	}
-	return "none", false, nil
+	return good, count
+}
+
+func inCanary(user int) bool {
+	return user%10 == 0
+}
+
+func routes(enabled *atomic.Bool, user int) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /help", func(w http.ResponseWriter, _ *http.Request) {
+		text := "открой проверенный источник"
+		if enabled.Load() && inCanary(user) {
+			text = "ответ с цитатой"
+		}
+		if _, err := io.WriteString(w, text); err != nil {
+			log.Print("response interrupted")
+		}
+	})
+	return mux
+}
+
+func response(h http.Handler) string {
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/help", nil))
+	return w.Body.String()
 }
 
 func run(project string) error {
-	var cases []string
-	switch project {
-	case "marketplace":
-		cases = []string{"миграция", "обработчик", "обработчик"}
-	case "investor":
-		cases = []string{"обработчик", "миграция", "миграция"}
-	default:
+	count, baselineBad, fixedBad := 200, 28, 9
+	if project == "investor" {
+		count, baselineBad, fixedBad = 100, 15, 4
+	} else if project != "marketplace" {
 		return errors.New("unknown project")
 	}
-	metadata := make([]skill, 0, 2)
-	for _, name := range []string{"add-migration", "add-handler"} {
-		item, err := discover(name)
-		if err != nil {
-			return err
+	goodBefore, total := quality(shadow(count, baselineBad), "")
+	fmt.Printf("shadow baseline=%d/%d visible=0\n", goodBefore, total)
+	goodAfter, total := quality(shadow(count, fixedBad), "")
+	fmt.Printf("shadow fixed=%d/%d visible=0\n", goodAfter, total)
+	allowed := goodAfter*100 >= total*90
+	if !allowed || goodBefore*100 >= total*90 {
+		return errors.New("unexpected shadow result")
+	}
+	var enabled atomic.Bool
+	page := routes(&enabled, 10)
+	fmt.Printf("before enable: %q\n", response(page))
+	enabled.Store(allowed)
+	var canary, control, canaryContacts, controlContacts int
+	for id := range total {
+		if inCanary(id) {
+			canary++
+			if canary%5 == 0 {
+				canaryContacts++
+			}
+		} else {
+			control++
+			if control%10 < 3 {
+				controlContacts++
+			}
 		}
-		metadata = append(metadata, item)
 	}
-	for i, kind := range cases {
-		selected, loaded, err := selectSkill(metadata, kind)
-		if err != nil {
-			return err
-		}
-		if !loaded {
-			return errors.New("expected an applicable skill")
-		}
-		fmt.Printf("task=%d kind=%s skill=%s loaded=%t\n", i+1, kind, selected, loaded)
+	fmt.Printf("canary users=%d/%d support=%d/%d control=%d/%d\n",
+		canary, total, canaryContacts, canary, controlContacts, control)
+	fmt.Printf("canary route: %q\n", response(page))
+	segmentGood, segmentTotal := quality(shadow(count, count/10), "new-topic")
+	fmt.Printf("post-release new-topic=%d/%d\n", segmentGood, segmentTotal)
+	if segmentGood*100 < segmentTotal*80 {
+		enabled.Store(false)
 	}
-	type trial struct{ steps, reviewIssues int }
-	modes := []struct {
-		name  string
-		cases []trial
-	}{
-		{name: "without skills", cases: []trial{{steps: 6, reviewIssues: 1}, {steps: 4, reviewIssues: 1}, {steps: 5, reviewIssues: 1}}},
-		{name: "with skills", cases: []trial{{steps: 4, reviewIssues: 1}, {steps: 3}, {steps: 4}}},
+	got := response(page)
+	fmt.Printf("after stop: %q\n", got)
+	if enabled.Load() || got != "открой проверенный источник" {
+		return errors.New("kill switch did not restore fallback")
 	}
-	for _, mode := range modes {
-		var steps, issues int
-		for _, row := range mode.cases {
-			steps += row.steps
-			issues += row.reviewIssues
-		}
-		fmt.Printf("%s: tasks=%d steps=%d review-issues=%d\n", mode.name, len(mode.cases), steps, issues)
-	}
-	selected, loaded, err := selectSkill(metadata, "редактура")
-	if err != nil {
-		return err
-	}
-	fmt.Printf("unrelated: skill=%s loaded=%t\n", selected, loaded)
 	return nil
 }
 

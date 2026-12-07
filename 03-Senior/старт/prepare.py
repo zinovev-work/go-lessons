@@ -43,16 +43,16 @@ def replace(path, old, new):
 
 
 def shop_files(root):
-    server = root / "labs/j22"
-    overlay(chapter("J22") / "marketplace", server)
+    server = root / "labs/j29"
+    overlay(chapter("J29") / "marketplace", server)
     shutil.copy(server / "go.mod", root)
-    shutil.copy(chapter("J23") / "пример/catalog.go", server)
-    put(server / "tabular/read.go", snippet("J14", 2, "go", "package tabular", last=True))
-    for code in ("M06", "M07", "M08"):
+    shutil.copy(chapter("J30") / "пример/catalog.go", server)
+    put(server / "tabular/read.go", snippet("J17", 2, "go", "package tabular", last=True))
+    for code in ("M08", "M09", "M10"):
         overlay(chapter(code) / "пример/магазин", server)
     replace(
         server / "main.go",
-        "// J23: register the HTML catalog here.",
+        "// J30: register the HTML catalog here.",
         'registerCatalog(mux, db)\n mux.HandleFunc("POST /orders", orders(db))\n'
         ' mux.Handle("/docs/", http.StripPrefix("/docs", docsProxy()))',
     )
@@ -88,26 +88,26 @@ def shop_files(root):
 
 def investor_files(root):
     labs = root / "labs"
-    for code in ("M06", "M07", "M08"):
-        dest = labs / ("m06" if code == "M07" else code.lower())
+    for code in ("M08", "M09", "M10"):
+        dest = labs / ("m08" if code == "M09" else code.lower())
         overlay(chapter(code) / "пример/инвестор", dest)
     replace(
-        labs / "m06/main.go",
+        labs / "m08/main.go",
         'mux.Handle("/docs/",',
         'mux.HandleFunc("POST /portfolios/{id}/imports", imports(d, budget(), memoryReceipts()))\n mux.Handle("/docs/",',
     )
-    replace(labs / "m06/Dockerfile", "main.go docs.go", "main.go docs.go imports.go")
-    mod = (chapter("J22") / "marketplace/go.mod").read_text()
+    replace(labs / "m08/Dockerfile", "main.go docs.go", "main.go docs.go imports.go")
+    mod = (chapter("J29") / "marketplace/go.mod").read_text()
     put(root / "go.mod", mod.replace("example.com/marketplace", "example.com/investor"))
     overlay(chapter("M03") / "данные", labs / "m03")
     put(
         labs / "m03/main.go",
         snippet("M03", 3, "go", "package main") + snippet("M03", 3, "go", "func validate"),
     )
-    put(labs / "m05/supplement.csv", snippet("M05", 3, "csv", "account,id,date,kind"))
-    put(labs / "m05/accept.sql", snippet("M05", 3, "sql", "BEGIN;\nINSERT INTO observations"))
+    put(labs / "m07/supplement.csv", snippet("M07", 3, "csv", "account,id,date,kind"))
+    put(labs / "m07/accept.sql", snippet("M07", 3, "sql", "BEGIN;\nINSERT INTO observations"))
     sql = [
-        snippet("M05", 3, "sql", key)
+        snippet("M07", 3, "sql", key)
         for key in (
             "CREATE TABLE observations",
             ".import --csv labs/m03/normalized.csv stage",
@@ -115,24 +115,24 @@ def investor_files(root):
             "Справка F-9: комиссия продажи 13 коп.",
         )
     ]
-    put(labs / "m05/month.sql", "\n".join(sql))
-    overlay(chapter("M10") / "пример/инвестор", labs / "m10")
-    shutil.copy(labs / "m03/market.json", labs / "m10")
-    return labs / "m08"
+    put(labs / "m07/month.sql", "\n".join(sql))
+    overlay(chapter("M12") / "пример/инвестор", labs / "m12")
+    shutil.copy(labs / "m03/market.json", labs / "m12")
+    return labs / "m10"
 
 
 def finalize(project, server):
-    overlay(chapter("M20") / "проверка", project / "labs/m20")
-    shutil.move(project / "labs/m20/close.go", server / "close.go")
+    overlay(chapter("M29") / "проверка", project / "labs/m29")
+    shutil.move(project / "labs/m29/close.go", server / "close.go")
     # В своей копии можно выбрать свободные порты при параллельной проверке.
     services = (
         [(server, "8080", '":8080"')]
         if project.name == "marketplace"
-        else [(server, "8082", '"127.0.0.1:8082"'), (project / "labs/m06", "8081", '":8081"')]
+        else [(server, "8082", '"127.0.0.1:8082"'), (project / "labs/m08", "8081", '":8081"')]
     )
-    check = project / "labs/m20/check.py"
+    check = project / "labs/m29/check.py"
     for directory, port, listen in services:
-        name = "M20_PORT_" + port
+        name = "M29_PORT_" + port
         main = directory / "main.go"
         const = "PORT_" + port
         replace(main, "http.ListenAndServe(" + listen, "http.ListenAndServe(listenAddress()")
@@ -199,7 +199,7 @@ def main():
             "labs/m03/normalized.csv",
             [("A", "labs/m03/broker-a.csv"), ("B", "labs/m03/broker-b.csv")],
         ),
-        ("labs/m05/extra.csv", [("A", "labs/m05/supplement.csv")]),
+        ("labs/m07/extra.csv", [("A", "labs/m07/supplement.csv")]),
     ]:
         with (investor / target).open("wb") as output:
             for version, path in files:

@@ -1,95 +1,133 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 )
 
-type verdict int
-
-const (
-	wrong verdict = iota
-	partial
-	correct
-)
-
-type sample struct {
-	human verdict
-	judge verdict
+type proposal struct {
+	Page   int
+	Fields []string
 }
 
-func matrix(data []sample) [3][3]int {
-	var counts [3][3]int
-	for _, s := range data {
-		counts[s.human][s.judge]++
+func load(directory, name string) ([]proposal, error) {
+	data, err := os.ReadFile(filepath.Join(directory, name+".json"))
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", name, err)
 	}
-	return counts
+	rows := make([]proposal, 0)
+	if err := json.Unmarshal(data, &rows); err != nil {
+		return nil, fmt.Errorf("decode %s: %w", name, err)
+	}
+	return rows, nil
 }
 
-func fixture(n int) []sample {
-	replies := make([]sample, 0, n)
-	for i := 1; i <= n; i++ {
-		gold := verdict((i - 1) % 3)
-		j := gold
-		switch {
-		case gold == wrong && i%4 == 1:
-			j = partial
-		case gold == partial && i%5 == 0:
-			j = correct
-		case gold == correct && i%4 == 0:
-			j = partial
+func identity(p proposal) string {
+	return fmt.Sprintf("%d:%s", p.Page, strings.Join(p.Fields, " "))
+}
+
+func compare(gold, actual []proposal) (matched, missing, extra int) {
+	expected := make(map[string]int)
+	for _, row := range gold {
+		expected[identity(row)]++
+	}
+	for _, row := range actual {
+		key := identity(row)
+		if expected[key] > 0 {
+			matched++
+			expected[key]--
+		} else {
+			extra++
 		}
-		replies = append(replies, sample{human: gold, judge: j})
 	}
-	return replies
+	return matched, len(gold) - matched, extra
 }
 
-func run(project string) error {
-	var count int
-	switch project {
-	case "marketplace":
-		count = 50
-	case "investor":
-		count = 40
-	default:
-		return errors.New("unknown project")
+type journal struct {
+	imported map[string]int64
+}
+
+func (j *journal) importBatch(key string, rows []proposal, showReview bool) (created, reviewed int) {
+	counts := make(map[string]int)
+	for _, row := range rows {
+		if len(row.Fields) > 0 {
+			counts[row.Fields[0]]++
+		}
 	}
-	fmt.Printf("project=%s samples=%d judge=fixture-v1\n", project, count)
-	rows := matrix(fixture(count))
-	names := []string{"wrong", "partial", "correct"}
-	var same, high, low int
-	for i, row := range rows {
-		fmt.Printf("human=%s -> %d,%d,%d\n", names[i], row[0], row[1], row[2])
-		for j, cases := range row {
+	for _, row := range rows {
+		reason := "unknown row shape"
+		if len(row.Fields) == 4 {
+			id := row.Fields[0]
+			amount, err := strconv.ParseInt(row.Fields[2], 10, 64)
+			validAmount := err == nil && amount > 0
 			switch {
-			case i == j:
-				same += cases
-			case j > i:
-				high += cases
+			case counts[id] > 1:
+				reason = "conflicting source rows"
+			case !validAmount:
+				reason = "price needs review"
+			case row.Fields[3] != "RUB":
+				reason = "unsupported currency in this import"
 			default:
-				low += cases
+				key := key + "/" + id
+				if _, exists := j.imported[key]; !exists {
+					j.imported[key] = amount
+					created++
+				}
+				continue
 			}
 		}
+		reviewed++
+		if showReview {
+			fmt.Printf("review page=%d source=%q reason=%q\n", row.Page, strings.Join(row.Fields, " "), reason)
+		}
 	}
-	fmt.Printf("agreement=%d/%d overrate=%d underrate=%d\n", same, count, high, low)
-	fmt.Printf("false-pass=%d false-fail=%d\n", rows[wrong][correct]+rows[partial][correct], rows[correct][wrong]+rows[correct][partial])
-	firstOrder := [2]string{"A", "B"}
-	otherOrder := [2]string{"B", "A"}
-	chooseFirst := func(pair [2]string) string { return pair[0] }
-	fmt.Printf("pair A,B -> %s; pair B,A -> %s; stable=%t\n",
-		chooseFirst(firstOrder),
-		chooseFirst(otherOrder),
-		chooseFirst(firstOrder) == chooseFirst(otherOrder),
-	)
+	return created, reviewed
+}
+
+func run(directory string) error {
+	gold, err := load(directory, "truth")
+	if err != nil {
+		return err
+	}
+	var text []proposal
+	for _, name := range []string{"text", "scan-text", "ocr", "vision-fixture"} {
+		rows, err := load(directory, name)
+		if err != nil {
+			return err
+		}
+		if name == "text" {
+			text = rows
+		}
+		matched, missing, extra := compare(gold, rows)
+		fmt.Printf("%s: rows=%d matched=%d missing=%d extra=%d\n", name, len(rows), matched, missing, extra)
+	}
+
+	j := journal{imported: make(map[string]int64)}
+	fmt.Println("layout-model=vision-fixture-v1 schema=proposal-v1")
+	created, reviewed := j.importBatch("batch-17", text, true)
+	var total int64
+	for _, amount := range j.imported {
+		total += amount
+	}
+	fmt.Printf("created=%d review=%d total-rub-minor=%d\n", created, reviewed, total)
+	replay, _ := j.importBatch("batch-17", text, false)
+	fmt.Printf("same key: created=%d journal=%d\n", replay, len(j.imported))
+	if created != 2 || reviewed != 3 || replay != 0 {
+		return errors.New("unexpected reconciliation")
+	}
 	return nil
 }
 
 func main() {
 	log.SetFlags(0)
 	if len(os.Args) != 2 {
-		log.Fatal("usage: ai12 marketplace|investor")
+		log.Fatal("usage: ai12 output-directory")
 	}
 	if err := run(os.Args[1]); err != nil {
 		log.Fatal(err)

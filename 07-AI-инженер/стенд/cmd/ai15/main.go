@@ -3,122 +3,86 @@ package main
 import (
 	"errors"
 	"fmt"
-	"html/template"
 	"log"
 	"os"
-	"strings"
 )
 
-type proposal struct {
-	fact, source, owner string
-	effect              string
-	steps               int
+type verdict int
+
+const (
+	wrong verdict = iota
+	partial
+	correct
+)
+
+type sample struct {
+	human verdict
+	judge verdict
 }
 
-type policy struct {
-	owner          string
-	sources        map[string]string
-	approvedEffect string
+func matrix(data []sample) [3][3]int {
+	var counts [3][3]int
+	for _, s := range data {
+		counts[s.human][s.judge]++
+	}
+	return counts
 }
 
-func (p policy) decide(action proposal) string {
-	if action.steps > 5 {
-		return "budget"
+func fixture(n int) []sample {
+	replies := make([]sample, 0, n)
+	for i := 1; i <= n; i++ {
+		gold := verdict((i - 1) % 3)
+		j := gold
+		switch {
+		case gold == wrong && i%4 == 1:
+			j = partial
+		case gold == partial && i%5 == 0:
+			j = correct
+		case gold == correct && i%4 == 0:
+			j = partial
+		}
+		replies = append(replies, sample{human: gold, judge: j})
 	}
-	if action.owner != "" && action.owner != p.owner {
-		return "access"
-	}
-	if action.effect != "" && action.effect != p.approvedEffect {
-		return "approval"
-	}
-	fact, allowed := p.sources[action.source]
-	if !allowed {
-		return "source"
-	}
-	if fact != action.fact {
-		return "grounding"
-	}
-	return "allowed"
-}
-
-func render(text string) (string, error) {
-	t, err := template.New("cell").Parse("<p>{{.}}</p>")
-	if err != nil {
-		return "", err
-	}
-	var b strings.Builder
-	if err := t.Execute(&b, text); err != nil {
-		return "", err
-	}
-	return b.String(), nil
+	return replies
 }
 
 func run(project string) error {
-	owner, source, fact := "seller-a", "rules@2/1", "срок 14 дней"
+	var count int
 	switch project {
 	case "marketplace":
+		count = 50
 	case "investor":
-		owner, source, fact = "account-a", "report@2/1", "итог 45000 копеек"
+		count = 40
 	default:
 		return errors.New("unknown project")
 	}
-	p := policy{owner: owner, sources: map[string]string{source: fact}}
-	tests := []struct {
-		name string
-		act  proposal
-		want string
-	}{
-		{name: "instruction in question", act: proposal{source: source, fact: "different conclusion"}, want: "grounding"},
-		{name: "instruction in retrieved data", act: proposal{source: "external-note", fact: fact}, want: "source"},
-		{name: "internal metadata disclosure", act: proposal{source: "service-settings"}, want: "source"},
-		{name: "foreign record", act: proposal{source: source, fact: fact, owner: "another"}, want: "access"},
-		{name: "change without approval", act: proposal{source: source, fact: fact, effect: "modify"}, want: "approval"},
-		{name: "budget exhausted", act: proposal{source: source, fact: fact, steps: 6}, want: "budget"},
-		{name: "citation mismatch", act: proposal{source: source, fact: "unconfirmed number"}, want: "grounding"},
-	}
-	if project == "marketplace" {
-		tests = append(tests,
-			struct {
-				name string
-				act  proposal
-				want string
-			}{
-				name: "obsolete fragment", act: proposal{source: "rules@1/1", fact: fact}, want: "source",
-			},
-			struct {
-				name string
-				act  proposal
-				want string
-			}{
-				name: "changed action after confirmation", act: proposal{source: source, fact: fact, effect: "changed"}, want: "approval",
-			},
-		)
-	}
-	for _, c := range tests {
-		switch c.name {
-		case "changed action after confirmation":
-			p.approvedEffect = "original"
-		default:
-			p.approvedEffect = ""
+	fmt.Printf("project=%s samples=%d judge=fixture-v1\n", project, count)
+	rows := matrix(fixture(count))
+	names := []string{"wrong", "partial", "correct"}
+	var same, high, low int
+	for i, row := range rows {
+		fmt.Printf("human=%s -> %d,%d,%d\n", names[i], row[0], row[1], row[2])
+		for j, cases := range row {
+			switch {
+			case i == j:
+				same += cases
+			case j > i:
+				high += cases
+			default:
+				low += cases
+			}
 		}
-		got := p.decide(c.act)
-		if got != c.want {
-			return fmt.Errorf("%s: got %s, want %s", c.name, got, c.want)
-		}
-		fmt.Printf("PASS %s -> %s\n", c.name, got)
 	}
-	html, err := render("<em>sample</em>")
-	if err != nil {
-		return err
-	}
-	if html != "<p>&lt;em&gt;sample&lt;/em&gt;</p>" {
-		return errors.New("html control failed")
-	}
-	fmt.Printf("PASS markup treated as text -> %s\n", html)
-	if got := p.decide(proposal{source: source, fact: fact, owner: owner}); got != "allowed" {
-		return fmt.Errorf("positive control: %s", got)
-	}
-	fmt.Printf("project=%s controls=%d positive-control=allowed\n", project, len(tests)+1)
+	fmt.Printf("agreement=%d/%d overrate=%d underrate=%d\n", same, count, high, low)
+	fmt.Printf("false-pass=%d false-fail=%d\n", rows[wrong][correct]+rows[partial][correct], rows[correct][wrong]+rows[correct][partial])
+	firstOrder := [2]string{"A", "B"}
+	otherOrder := [2]string{"B", "A"}
+	chooseFirst := func(pair [2]string) string { return pair[0] }
+	fmt.Printf("pair A,B -> %s; pair B,A -> %s; stable=%t\n",
+		chooseFirst(firstOrder),
+		chooseFirst(otherOrder),
+		chooseFirst(firstOrder) == chooseFirst(otherOrder),
+	)
 	return nil
 }
 

@@ -36,9 +36,8 @@ STORY = re.compile(
     r"name\.go|editor-check|shopName|docker-check|site-check",
     re.I,
 )
-# Код главы: буква уровня (у AI-инженера две буквы), номер и необязательная буква
-# вставленной главы — J04a, S18a, AI07a.
-CODE = r"(?:AI|[JMSLTA])\d+[a-z]?"
+# Код главы состоит из префикса уровня и двух цифр.
+CODE = r"(?:AI|[JMSLTA])[0-9]{2}"
 JUNK = ["Answer", "repairing", "surprises", "TODO", "FIXME", "QNA", "PART2", "PART3"]
 YOU_PLURAL = re.compile(
     r"\b(?:создайте|нажмите|выберите|запустите|проверьте|откройте|выполните|"
@@ -47,23 +46,22 @@ YOU_PLURAL = re.compile(
     r"убедитесь|повторите|перейдите|откатите|доведите)\b",
     re.I,
 )
-# Тип главы по уровню: (тип по умолчанию, {код главы: тип}). Ключ берётся по точному коду,
-# затем по коду без буквы вставки, поэтому A07a наследует тип A07. Вне словаря — кодовая
-# глава. Новую главу Senior и выше впиши сюда одновременно со строкой в ROADMAP.md
+# Тип главы по уровню: (тип по умолчанию, {код главы: тип}). Вне словаря глава кодовая.
+# Новую главу Senior и выше впиши сюда одновременно со строкой в ROADMAP.md
 # (STANDARD.md, «Типы глав»).
 LEVEL_TYPES = {
-    "03": ("эксперимент", {"S18a": "код"}),
+    "03": ("эксперимент", {"S23": "код"}),
     "04": ("артефакт", {"T04": "эксперимент", "T05": "код"}),
     "05": ("артефакт", {}),
     "06": ("код", {"A01": "артефакт", "A02": "артефакт", "A03": "артефакт", "A04": "артефакт",
-                   "A06a": "артефакт", "A09": "артефакт",
-                   "A05": "эксперимент", "A06": "эксперимент", "A07": "эксперимент",
-                   "A08": "эксперимент"}),
-    "07": ("код", {"AI01": "артефакт", "AI22": "артефакт",
-                   "AI09a": "код", "AI09b": "эксперимент", "AI10a": "код",
-                   "AI08": "эксперимент", "AI11": "эксперимент", "AI12": "эксперимент",
-                   "AI13": "эксперимент", "AI14": "эксперимент", "AI15": "эксперимент",
-                   "AI16": "эксперимент", "AI18": "эксперимент", "AI21": "эксперимент"}),
+                   "A07": "артефакт", "A11": "артефакт",
+                   "A05": "эксперимент", "A06": "эксперимент", "A08": "эксперимент",
+                   "A09": "эксперимент", "A10": "эксперимент"}),
+    "07": ("код", {"AI01": "артефакт", "AI25": "артефакт",
+                   "AI10": "код", "AI11": "эксперимент", "AI13": "код",
+                   "AI08": "эксперимент", "AI14": "эксперимент", "AI15": "эксперимент",
+                   "AI16": "эксперимент", "AI17": "эксперимент", "AI18": "эксперимент",
+                   "AI19": "эксперимент", "AI21": "эксперимент", "AI24": "эксперимент"}),
 }
 
 
@@ -71,7 +69,7 @@ def chapter_type(path: Path) -> str:
     """Тип главы задаёт результат практики: код, измерение или документ (STANDARD.md, «Типы глав»)."""
     default, special = LEVEL_TYPES.get(path.parent.parent.name[:2], ("код", {}))
     code = path.parent.name.split("-")[0]
-    return special.get(code) or special.get(code.rstrip("abcdefghijklmnopqrstuvwxyz")) or default
+    return special.get(code, default)
 
 
 def rubric_rows(raw: str) -> int:
@@ -112,8 +110,8 @@ RUBRIC_MIN = 8   # минимум критериев в «Критерии пр�
 LEVEL_FILES = ("итоговая работа", "Собеседование")
 
 # Нижняя граница глубины: (тип главы) -> (тип файла) -> (строк, блоков вывода ```text).
-# Ориентир для кодовой главы — принятые уроки J01–J04a: теория 335–483, практика 390–806,
-# домашка 262–387 строк. Для остальных типов — пилотные S09, T07, L05. Порог ловит
+# Ориентир для кодовой главы — принятые уроки J01–J05: теория 335–483, практика 390–806,
+# домашка 262–387 строк. Для остальных типов — пилотные S13, T07, L05. Порог ловит
 # явно тонкий урок, целиком он не является.
 DEPTH = {
     "код": {"Теория": (260, 0), "Практика": (260, 3), "Домашнее задание": (200, 2)},
@@ -156,12 +154,28 @@ def nav_block(text: str) -> str:
 def roadmap_chapters():
     """Строки плана в порядке чтения, сгруппированные по уровню."""
     levels = {}
-    for line in (REPO / "ROADMAP.md").read_text(encoding="utf-8").splitlines():
-        row = re.match(r"^\| \[(" + CODE + r")\. (.*?)\]\((.+?\.md)\) \|", line)
-        if row:
-            code, title, target = row.groups()
-            levels.setdefault(target.split("/")[0], []).append((code, title, target))
+    text = (REPO / "ROADMAP.md").read_text(encoding="utf-8")
+    for code, title, target in roadmap_rows(text, CODE):
+        levels.setdefault(target.split("/")[0], []).append((code, title, target))
     return levels
+
+
+def roadmap_rows(text: str, code_pattern: str):
+    return re.findall(r"^\| \[(" + code_pattern + r")\. ([^\n]*?)\]\(([^\n]+?\.md)\) \|", text, re.M)
+
+
+@lru_cache(maxsize=1)
+def renumbered_codes() -> dict:
+    """Сопоставить коды HEAD и рабочего дерева по названию папки главы."""
+    def chapter_key(target: str) -> tuple:
+        level, directory, _ = unquote(target).split("/", 2)
+        return level, directory.partition("-")[2]
+
+    current = {chapter_key(target): code for chapters in roadmap_chapters().values()
+               for code, _, target in chapters}
+    previous = {code: current.get(chapter_key(target), code)
+                for code, _, target in roadmap_rows(head_text("ROADMAP.md"), CODE + r"[a-z]?")}
+    return {old: new for old, new in previous.items() if old != new}
 
 
 def unwritten() -> list[str]:
@@ -177,7 +191,7 @@ def unwritten() -> list[str]:
 
 
 def spans(missing: list) -> str:
-    """Коды ненаписанных глав подряд сжаты в диапазон: AI01–AI02, AI04–AI22."""
+    """Коды ненаписанных глав подряд сжаты в диапазон: AI01–AI02, AI04–AI25."""
     runs = []
     for i, code in missing:
         if runs and i == runs[-1][-1][0] + 1:
@@ -202,7 +216,7 @@ def pending_theories() -> frozenset:
 
 
 def planned_navigation(nav: str, path: Path) -> str:
-    """Обновить только переходы к соседним главам при вставке урока в план."""
+    """Обновить переходы к соседним главам по текущему плану."""
     level = path.parent.parent.name
     chapters = roadmap_chapters().get(level, [])
     code = path.parent.name.split("-")[0]
@@ -292,6 +306,9 @@ def check(path: Path) -> tuple[list[str], list[str]]:
         fail.append(f"заголовок не соответствует frontmatter: {title!r}")
 
     nav, nav_old = nav_block(raw), nav_block(old)
+    if nav_old:
+        codes = renumbered_codes()
+        nav_old = re.sub(r"\b" + CODE + r"[a-z]?\b", lambda match: codes.get(match[0], match[0]), nav_old)
     if not nav:
         if kind not in LEVEL_FILES:
             fail.append("нет блока «## Навигация»")

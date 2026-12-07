@@ -2,130 +2,128 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
-	"io"
 	"log"
-	"net/http"
-	"net/http/httptest"
 	"os"
-	"time"
-
-	"example.com/go-lessons/ai/model"
 )
 
-type question struct {
-	facts int
+type example struct {
+	id      int
+	group   int
+	hasGold bool
 }
 
-type observation struct {
-	good, count, paidInput, logicalInput int
-	cost                                 float64
-	first, total                         time.Duration
+type result struct {
+	count, fields, rows, answer      int
+	found, relevant, refused, noGold int
 }
 
-func sample(set []question, routeAt int, cache, measure bool) observation {
-	r := observation{count: len(set)}
-	for _, q := range set {
-		strong := q.facts >= routeAt
-		inputRate, outputRate, first := 1.0, 4.0, 2*time.Millisecond
-		if strong {
-			inputRate, outputRate, first = 4, 16, 4*time.Millisecond
+type variant struct {
+	name         string
+	degradeEvery int
+}
+
+func split(total int) (tune, heldout []example) {
+	tune, heldout = make([]example, 0), make([]example, 0)
+	for i := 1; i <= total; i++ {
+		group := (i-1)/2 + 1
+		entry := example{id: i, group: group, hasGold: i%5 != 0}
+		if group <= 20 && total == 60 || group <= 14 && total == 40 {
+			tune = append(tune, entry)
+			continue
 		}
-		if strong || q.facts < 3 {
-			r.good++
+		heldout = append(heldout, entry)
+	}
+	return tune, heldout
+}
+
+func score(data []example, v variant) result {
+	r := result{count: len(data)}
+	for _, c := range data {
+		isFailure := c.id%v.degradeEvery == 0
+		r.fields += 4
+		if isFailure {
+			r.fields--
+		} else {
+			r.rows++
 		}
-		usage := model.Usage{InputTokens: 100 + q.facts*8, OutputTokens: 12}
-		r.logicalInput += usage.InputTokens
-		if cache {
-			usage.InputTokens -= 60
-			r.cost += model.CostUSD(model.Usage{InputTokens: 60}, inputRate/4, 0)
-		}
-		r.paidInput += usage.InputTokens
-		r.cost += model.CostUSD(usage, inputRate, outputRate)
-		if measure {
-			start := time.Now()
-			time.Sleep(first)
-			r.first += time.Since(start)
-			time.Sleep(2 * time.Millisecond)
-			r.total += time.Since(start)
+		if c.hasGold {
+			r.relevant++
+			if c.id%11 != 0 {
+				r.found++
+				if !isFailure {
+					r.answer++
+				}
+			}
+		} else {
+			r.noGold++
+			if !isFailure {
+				r.refused++
+			}
 		}
 	}
 	return r
 }
 
-func choose(tune []question) int {
-	best, lowestCost := 1, sample(tune, 1, true, false).cost
-	for threshold := 2; threshold <= 5; threshold++ {
-		r := sample(tune, threshold, true, false)
-		if r.good == r.count && r.cost < lowestCost {
-			best, lowestCost = threshold, r.cost
-		}
+func show(stage string, v variant, r result, rag bool) {
+	fmt.Printf("%s %s records=%d/%d fields=%d/%d\n", stage, v.name, r.rows, r.count, r.fields, 4*r.count)
+	if rag {
+		fmt.Printf("%s %s retrieval=%d/%d supported=%d/%d refusals=%d/%d\n",
+			stage, v.name, r.found, r.relevant, r.answer, r.relevant, r.refused, r.noGold,
+		)
 	}
-	return best
 }
 
-func endpoint(online bool, text string) http.Handler {
-	mux := http.NewServeMux()
-	routes := map[string]string{"/catalog": "catalog ok", "/orders": "orders ok", "/assistant": text}
-	if !online {
-		routes["/assistant"] = "открой исходные данные"
+func run(project, candidate string, enforce bool) error {
+	total := 60
+	if project == "investor" {
+		total = 40
+	} else if project != "marketplace" {
+		return errors.New("unknown project")
 	}
-	for path, body := range routes {
-		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, _ *http.Request) {
-			if _, err := io.WriteString(w, body); err != nil {
-				log.Print("response interrupted")
-			}
-		})
+	tune, holdout := split(total)
+	rag := project == "marketplace"
+	fmt.Printf("project=%s train=%d heldout=%d fixture=eval-v1\n", project, len(tune), len(holdout))
+	var variants = []variant{
+		{name: "baseline", degradeEvery: 7},
+		{name: "prompt-v2", degradeEvery: 19},
+		{name: "cheap", degradeEvery: 4},
 	}
-	return mux
-}
-
-func probe(text string) error {
-	h := endpoint(false, text)
-	for _, path := range []string{"/catalog", "/orders", "/assistant"} {
-		res := httptest.NewRecorder()
-		h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))
-		fmt.Printf("disabled %s: http=%d body=%q\n", path, res.Code, res.Body.String())
-		if res.Code != http.StatusOK || res.Body.String() == text {
-			return errors.New("fallback state was not isolated")
+	var selected variant
+	for _, v := range variants {
+		show("tune", v, score(tune, v), rag)
+		if v.name == candidate {
+			selected = v
 		}
+	}
+	if selected.name == "" {
+		return errors.New("unknown release candidate")
+	}
+	final := score(holdout, selected)
+	show("heldout", selected, final, rag)
+	passRecords := final.rows*100 >= final.count*90
+	passAnswers := !rag || (final.answer+final.refused)*100 >= final.count*85
+	fmt.Printf("gate records>=90 pass=%t\n", passRecords)
+	if rag {
+		fmt.Printf("gate assistant>=85 pass=%t\n", passAnswers)
+	}
+	if enforce && (!passRecords || !passAnswers) {
+		return errors.New("release threshold failed")
 	}
 	return nil
 }
 
-func printRun(name string, r observation) {
-	fmt.Printf("%s good=%d/%d logical-input=%d regular-input=%d avg-usd=%.6f\n",
-		name, r.good, r.count, r.logicalInput, r.paidInput, r.cost/float64(r.count))
-	fmt.Printf("%s mean-first=%s mean-total=%s\n", name,
-		(r.first / time.Duration(r.count)).Round(time.Microsecond),
-		(r.total / time.Duration(r.count)).Round(time.Microsecond))
-}
-
-func run(project string) error {
-	tune := []question{{facts: 1}, {facts: 2}, {facts: 3}, {facts: 4}}
-	hold := []question{{facts: 2}, {facts: 3}, {facts: 1}, {facts: 5}}
-	explanation := "проверенные правила"
-	if project == "investor" {
-		hold = []question{{facts: 1}, {facts: 1}, {facts: 2}, {facts: 4}}
-		explanation = "проверенный отчёт"
-	} else if project != "marketplace" {
-		return errors.New("unknown project")
-	}
-	threshold := choose(tune)
-	fmt.Printf("project=%s route-strong-from=%d\n", project, threshold)
-	printRun("strong", sample(hold, 1, false, true))
-	printRun("cache", sample(hold, 1, true, true))
-	printRun("routed", sample(hold, threshold, true, true))
-	fmt.Println("assistant-slo: first<=1s, orders-slo: availability>=99.9%")
-	return probe(explanation)
-}
-
 func main() {
 	log.SetFlags(0)
-	if len(os.Args) != 2 {
-		log.Fatal("usage: ai14 marketplace|investor")
+	candidate := flag.String("candidate", "prompt-v2", "release candidate selected using the tune split")
+	enforce := flag.Bool("ci", false, "fail below release thresholds")
+	flag.Parse()
+	if flag.NArg() != 1 {
+		log.Fatal("usage: ai14 [-candidate name] [-ci] marketplace|investor")
 	}
-	if err := run(os.Args[1]); err != nil {
-		log.Fatal(err)
+	if err := run(flag.Arg(0), *candidate, *enforce); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 }

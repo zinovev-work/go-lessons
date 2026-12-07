@@ -6,7 +6,7 @@
     python3 .checks/check_senior.py all               # все уровни курса
 
 Для каждого уровня проверяется:
-  состав    — главы на диске идут в порядке плана (ROADMAP.md); оглавление уровня (README.md)
+  состав    — главы пронумерованы подряд и на диске идут в порядке плана (ROADMAP.md); оглавление уровня (README.md)
               перечисляет все главы плана в том же порядке; уровень достижим с главной страницы;
               число уроков в таблице корневого README.md равно числу строк уровня в плане;
   главы     — у каждой написанной главы есть части 01, 02 и 03; ROADMAP.md и оглавление ссылаются
@@ -29,9 +29,10 @@ import sys
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-CODE = r"(?:AI|[JMSLTA])\d+[a-z]?"            # так же, как в check_lessons.py
-CHAPTER_DIR = re.compile(rf"{CODE}-.+")
+CODE = r"(?:AI|[JMSLTA])[0-9]{2}"             # так же, как в check_lessons.py
+CHAPTER_DIR = re.compile(r"[A-Z]+[0-9]+[A-Za-z]*-.+")
 LEVEL_DIR = re.compile(r"0\d-.+")
+LEVEL_PREFIXES = {"01": "J", "02": "M", "03": "S", "04": "T", "05": "L", "06": "A", "07": "AI"}
 DEFAULT = ("03", "07")                          # без аргументов: по номеру уровня
 LEVEL_FILES = ("Итоговая-работа.md", "Собеседование.md")
 PARTS = ("01", "02", "03")
@@ -109,6 +110,9 @@ def check_level(level: Path, chapters: list) -> list:
 
     # Состав: план, оглавление уровня, диск и строка в корневом README.md.
     codes = [code for code, _, _ in chapters]
+    prefix = LEVEL_PREFIXES[level.name[:2]]
+    if codes != [f"{prefix}{number:02d}" for number in range(1, len(codes) + 1)]:
+        bad.append(f"уроки уровня должны идти подряд с {prefix}01")
     unknown = [d.name for d, name in zip(written(level), names) if name not in codes]
     if unknown:
         bad.append("главы на диске отсутствуют в плане ROADMAP.md: " + ", ".join(unknown))

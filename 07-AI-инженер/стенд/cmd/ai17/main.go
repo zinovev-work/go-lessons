@@ -1,126 +1,123 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"io"
 	"log"
+	"net/http"
+	"net/http/httptest"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
 	"time"
+
+	"example.com/go-lessons/ai/model"
 )
 
-type task struct {
-	typeName string
-	field    string
+type question struct {
+	facts int
 }
 
-type candidate struct {
-	paths      []string
-	amountType string
+type observation struct {
+	good, count, paidInput, logicalInput int
+	cost                                 float64
+	first, total                         time.Duration
 }
 
-func review(c candidate) []string {
-	issues := make([]string, 0)
-	for _, name := range c.paths {
-		if name != "record.go" {
-			issues = append(issues, "unexpected change "+name)
+func sample(set []question, routeAt int, cache, measure bool) observation {
+	r := observation{count: len(set)}
+	for _, q := range set {
+		strong := q.facts >= routeAt
+		inputRate, outputRate, first := 1.0, 4.0, 2*time.Millisecond
+		if strong {
+			inputRate, outputRate, first = 4, 16, 4*time.Millisecond
+		}
+		if strong || q.facts < 3 {
+			r.good++
+		}
+		usage := model.Usage{InputTokens: 100 + q.facts*8, OutputTokens: 12}
+		r.logicalInput += usage.InputTokens
+		if cache {
+			usage.InputTokens -= 60
+			r.cost += model.CostUSD(model.Usage{InputTokens: 60}, inputRate/4, 0)
+		}
+		r.paidInput += usage.InputTokens
+		r.cost += model.CostUSD(usage, inputRate, outputRate)
+		if measure {
+			start := time.Now()
+			time.Sleep(first)
+			r.first += time.Since(start)
+			time.Sleep(2 * time.Millisecond)
+			r.total += time.Since(start)
 		}
 	}
-	if c.amountType != "int64" {
-		issues = append(issues, "money contract")
-	}
-	return issues
+	return r
 }
 
-func source(t task, amount string) string {
-	return fmt.Sprintf("package sample\ntype %s struct { AmountKopecks %s; %s string }\n", t.typeName, amount, t.field)
-}
-
-func verifyField(raw string, t task) error {
-	parsed, err := parser.ParseFile(token.NewFileSet(), "record.go", raw, 0)
-	if err != nil {
-		return err
-	}
-	var found bool
-	ast.Inspect(parsed, func(n ast.Node) bool {
-		field, ok := n.(*ast.Field)
-		if ok && len(field.Names) == 1 && field.Names[0].Name == t.field {
-			found = true
+func choose(tune []question) int {
+	best, lowestCost := 1, sample(tune, 1, true, false).cost
+	for threshold := 2; threshold <= 5; threshold++ {
+		r := sample(tune, threshold, true, false)
+		if r.good == r.count && r.cost < lowestCost {
+			best, lowestCost = threshold, r.cost
 		}
-		return true
-	})
-	if !found {
-		return fmt.Errorf("missing field %s", t.field)
+	}
+	return best
+}
+
+func endpoint(online bool, text string) http.Handler {
+	mux := http.NewServeMux()
+	routes := map[string]string{"/catalog": "catalog ok", "/orders": "orders ok", "/assistant": text}
+	if !online {
+		routes["/assistant"] = "открой исходные данные"
+	}
+	for path, body := range routes {
+		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, _ *http.Request) {
+			if _, err := io.WriteString(w, body); err != nil {
+				log.Print("response interrupted")
+			}
+		})
+	}
+	return mux
+}
+
+func probe(text string) error {
+	h := endpoint(false, text)
+	for _, path := range []string{"/catalog", "/orders", "/assistant"} {
+		res := httptest.NewRecorder()
+		h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))
+		fmt.Printf("disabled %s: http=%d body=%q\n", path, res.Code, res.Body.String())
+		if res.Code != http.StatusOK || res.Body.String() == text {
+			return errors.New("fallback state was not isolated")
+		}
 	}
 	return nil
 }
 
-func allowedEndpoint(raw string) bool {
-	// The fixture compares canonical endpoint identifiers, not arbitrary URLs.
-	return raw == "model-fixture"
-}
-
-func testCandidate(ctx context.Context, dir string, t task, c candidate) error {
-	raw := source(t, c.amountType)
-	if err := verifyField(raw, t); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(dir, "record.go"), []byte(raw), 0o600); err != nil {
-		return err
-	}
-	test := fmt.Sprintf("package sample\nimport \"testing\"\nfunc TestNewField(t *testing.T) { row := %s{%s: \"demo\"}; if row.%s != \"demo\" { t.Fatal(row) }; var _ int64 = row.AmountKopecks }\n",
-		t.typeName, t.field, t.field)
-	if err := os.WriteFile(filepath.Join(dir, "record_test.go"), []byte(test), 0o600); err != nil {
-		return err
-	}
-	cmd := exec.CommandContext(ctx, "go", "test", "./...")
-	cmd.Dir = dir
-	cmd.Stdout, cmd.Stderr = io.Discard, os.Stderr
-	cmd.Env = []string{
-		"PATH=" + os.Getenv("PATH"),
-		"HOME=" + os.Getenv("HOME"),
-		"TMPDIR=" + os.TempDir(),
-		"GOWORK=off",
-		"GOPROXY=off",
-		"GOTOOLCHAIN=local",
-	}
-	return cmd.Run()
+func printRun(name string, r observation) {
+	fmt.Printf("%s good=%d/%d logical-input=%d regular-input=%d avg-usd=%.6f\n",
+		name, r.good, r.count, r.logicalInput, r.paidInput, r.cost/float64(r.count))
+	fmt.Printf("%s mean-first=%s mean-total=%s\n", name,
+		(r.first / time.Duration(r.count)).Round(time.Microsecond),
+		(r.total / time.Duration(r.count)).Round(time.Microsecond))
 }
 
 func run(project string) error {
-	t := task{typeName: "Product", field: "Label"}
+	tune := []question{{facts: 1}, {facts: 2}, {facts: 3}, {facts: 4}}
+	hold := []question{{facts: 2}, {facts: 3}, {facts: 1}, {facts: 5}}
+	explanation := "проверенные правила"
 	if project == "investor" {
-		t = task{typeName: "Position", field: "Source"}
+		hold = []question{{facts: 1}, {facts: 1}, {facts: 2}, {facts: 4}}
+		explanation = "проверенный отчёт"
 	} else if project != "marketplace" {
 		return errors.New("unknown project")
 	}
-	without := candidate{paths: []string{"record.go", "migrations/legacy.sql"}, amountType: "float64"}
-	with := candidate{paths: []string{"record.go"}, amountType: "int64"}
-	fmt.Printf("project=%s requested-field=%s\n", project, t.field)
-	fmt.Printf("baseline attempts=2 fixture-time=7s review=%s\n", strings.Join(review(without), ", "))
-	dir, err := os.MkdirTemp("", "ai17-sandbox-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/fixture\n\ngo 1.23\n"), 0o600); err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := testCandidate(ctx, dir, t, with); err != nil {
-		return fmt.Errorf("acceptance test: %w", err)
-	}
-	fmt.Printf("rules attempts=1 fixture-time=4s review-issues=%d go-test=pass\n", len(review(with)))
-	fmt.Printf("network-policy model-fixture=%t unrelated=%t\n", allowedEndpoint("model-fixture"), allowedEndpoint("unrelated"))
-	return nil
+	threshold := choose(tune)
+	fmt.Printf("project=%s route-strong-from=%d\n", project, threshold)
+	printRun("strong", sample(hold, 1, false, true))
+	printRun("cache", sample(hold, 1, true, true))
+	printRun("routed", sample(hold, threshold, true, true))
+	fmt.Println("assistant-slo: first<=1s, orders-slo: availability>=99.9%")
+	return probe(explanation)
 }
 
 func main() {

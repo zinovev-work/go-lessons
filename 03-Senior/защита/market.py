@@ -16,7 +16,7 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 SENIOR = Path(__file__).resolve().parents[1]
-(RECOVER,) = SENIOR.glob("S07-*/recover.py")
+(RECOVER,) = SENIOR.glob("S10-*/recover.py")
 
 
 def run(*cmd, **kwargs):

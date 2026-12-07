@@ -1,4 +1,0 @@
-services:
-  db:
-    environment:
-      POSTGRES_DB: investor_j20_test

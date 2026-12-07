@@ -4,79 +4,122 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io"
 	"log"
 	"os"
-	"slices"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
 )
 
-type reader func(context.Context) (int64, error)
-type implementation func(context.Context, reader, int64) (int64, error)
+type task struct {
+	typeName string
+	field    string
+}
 
-func compute(ctx context.Context, value reader, adjustment int64) (int64, error) {
-	amount, err := value(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("read amount: %w", err)
+type candidate struct {
+	paths      []string
+	amountType string
+}
+
+func review(c candidate) []string {
+	issues := make([]string, 0)
+	for _, name := range c.paths {
+		if name != "record.go" {
+			issues = append(issues, "unexpected change "+name)
+		}
 	}
-	return amount + adjustment, nil
+	if c.amountType != "int64" {
+		issues = append(issues, "money contract")
+	}
+	return issues
 }
 
-func losesContext(_ context.Context, value reader, adjustment int64) (int64, error) {
-	return compute(context.Background(), value, adjustment)
+func source(t task, amount string) string {
+	return fmt.Sprintf("package sample\ntype %s struct { AmountKopecks %s; %s string }\n", t.typeName, amount, t.field)
 }
 
-func losesMinorUnits(ctx context.Context, value reader, adjustment int64) (int64, error) {
-	amount, err := compute(ctx, value, adjustment)
-	return amount / 100 * 100, err
+func verifyField(raw string, t task) error {
+	parsed, err := parser.ParseFile(token.NewFileSet(), "record.go", raw, 0)
+	if err != nil {
+		return err
+	}
+	var found bool
+	ast.Inspect(parsed, func(n ast.Node) bool {
+		field, ok := n.(*ast.Field)
+		if ok && len(field.Names) == 1 && field.Names[0].Name == t.field {
+			found = true
+		}
+		return true
+	})
+	if !found {
+		return fmt.Errorf("missing field %s", t.field)
+	}
+	return nil
 }
 
-func contextCheck(fn implementation) bool {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, err := fn(ctx, func(received context.Context) (int64, error) { return 0, received.Err() }, 0)
-	return errors.Is(err, context.Canceled)
+func allowedEndpoint(raw string) bool {
+	// The fixture compares canonical endpoint identifiers, not arbitrary URLs.
+	return raw == "model-fixture"
 }
 
-func moneyCheck(fn implementation) bool {
-	got, err := fn(context.Background(), func(context.Context) (int64, error) { return 12501, nil }, 6)
-	return err == nil && got == 12507
-}
-
-func pathsCheck(paths []string) bool {
-	return slices.Equal(paths, []string{"record.go"})
+func testCandidate(ctx context.Context, dir string, t task, c candidate) error {
+	raw := source(t, c.amountType)
+	if err := verifyField(raw, t); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "record.go"), []byte(raw), 0o600); err != nil {
+		return err
+	}
+	test := fmt.Sprintf("package sample\nimport \"testing\"\nfunc TestNewField(t *testing.T) { row := %s{%s: \"demo\"}; if row.%s != \"demo\" { t.Fatal(row) }; var _ int64 = row.AmountKopecks }\n",
+		t.typeName, t.field, t.field)
+	if err := os.WriteFile(filepath.Join(dir, "record_test.go"), []byte(test), 0o600); err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "go", "test", "./...")
+	cmd.Dir = dir
+	cmd.Stdout, cmd.Stderr = io.Discard, os.Stderr
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + os.Getenv("HOME"),
+		"TMPDIR=" + os.TempDir(),
+		"GOWORK=off",
+		"GOPROXY=off",
+		"GOTOOLCHAIN=local",
+	}
+	return cmd.Run()
 }
 
 func run(project string) error {
-	if project != "marketplace" && project != "investor" {
+	t := task{typeName: "Product", field: "Label"}
+	if project == "investor" {
+		t = task{typeName: "Position", field: "Source"}
+	} else if project != "marketplace" {
 		return errors.New("unknown project")
 	}
-	fmt.Printf("project=%s control=context-and-money\n", project)
-	fmt.Printf("control context=%t money=%t\n", contextCheck(compute), moneyCheck(compute))
-	fmt.Printf("lost context: acceptance=%t\n", contextCheck(losesContext))
-	fmt.Printf("lost kopecks: acceptance=%t\n", moneyCheck(losesMinorUnits))
-	fmt.Printf("extra file: allowed-paths=%t\n", pathsCheck([]string{"record.go", "scratch.txt"}))
-	if contextCheck(losesContext) || moneyCheck(losesMinorUnits) || pathsCheck([]string{"record.go", "scratch.txt"}) {
-		return errors.New("acceptance test missed a seeded defect")
+	without := candidate{paths: []string{"record.go", "migrations/legacy.sql"}, amountType: "float64"}
+	with := candidate{paths: []string{"record.go"}, amountType: "int64"}
+	fmt.Printf("project=%s requested-field=%s\n", project, t.field)
+	fmt.Printf("baseline attempts=2 fixture-time=7s review=%s\n", strings.Join(review(without), ", "))
+	dir, err := os.MkdirTemp("", "ai20-sandbox-")
+	if err != nil {
+		return err
 	}
-
-	type note struct {
-		name  string
-		model bool
+	defer os.RemoveAll(dir)
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/fixture\n\ngo 1.23\n"), 0o600); err != nil {
+		return err
 	}
-	review := []note{
-		{name: "lost context", model: true},
-		{name: "money", model: true},
-		{name: "extra file"},
-		{name: "weak assertion"},
-		{name: "undeclared network dependency", model: true},
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := testCandidate(ctx, dir, t, with); err != nil {
+		return fmt.Errorf("acceptance test: %w", err)
 	}
-	var judged int
-	for _, n := range review {
-		if n.model {
-			judged++
-		}
-		fmt.Printf("review %s: human=true model-fixture=%t\n", n.name, n.model)
-	}
-	fmt.Printf("findings human=%d/5 model-fixture=%d/5\n", len(review), judged)
+	fmt.Printf("rules attempts=1 fixture-time=4s review-issues=%d go-test=pass\n", len(review(with)))
+	fmt.Printf("network-policy model-fixture=%t unrelated=%t\n", allowedEndpoint("model-fixture"), allowedEndpoint("unrelated"))
 	return nil
 }
 

@@ -19,7 +19,7 @@ if not shop and project.name != "investor":
 work = args.work.resolve()
 work.mkdir(parents=True, exist_ok=False)
 directory = work / "source"
-origin = project / ("labs/j22" if shop else "labs/m08")
+origin = project / ("labs/j29" if shop else "labs/m10")
 shutil.copytree(origin, directory)
 if not (directory / "go.mod").is_file():
     for name in ("go.mod", "go.sum"):

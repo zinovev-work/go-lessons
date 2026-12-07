@@ -3,78 +3,122 @@ package main
 import (
 	"errors"
 	"fmt"
+	"html/template"
 	"log"
 	"os"
 	"strings"
 )
 
-type variant struct {
-	name  string
-	parts []string
-	pass  [5]bool
+type proposal struct {
+	fact, source, owner string
+	effect              string
+	steps               int
 }
 
-type taskState struct {
-	subject string
-	period  string
-	check   string
+type policy struct {
+	owner          string
+	sources        map[string]string
+	approvedEffect string
 }
 
-func compact(s taskState, history []string) (string, string) {
-	pin := fmt.Sprintf("объект %s период %s проверка %s", s.subject, s.period, s.check)
-	full := pin + " " + strings.Join(history, " ")
-	short := pin + " " + history[len(history)-1]
-	return full, short
+func (p policy) decide(action proposal) string {
+	if action.steps > 5 {
+		return "budget"
+	}
+	if action.owner != "" && action.owner != p.owner {
+		return "access"
+	}
+	if action.effect != "" && action.effect != p.approvedEffect {
+		return "approval"
+	}
+	fact, allowed := p.sources[action.source]
+	if !allowed {
+		return "source"
+	}
+	if fact != action.fact {
+		return "grounding"
+	}
+	return "allowed"
 }
 
-func units(s string) int {
-	return len(strings.Fields(s))
+func render(text string) (string, error) {
+	t, err := template.New("cell").Parse("<p>{{.}}</p>")
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	if err := t.Execute(&b, text); err != nil {
+		return "", err
+	}
+	return b.String(), nil
 }
 
 func run(project string) error {
-	title, file := "Добавь метку товара", "catalog.go"
-	state := taskState{subject: "SKU-M17", period: "today", check: "label-visible"}
+	owner, source, fact := "seller-a", "rules@2/1", "срок 14 дней"
 	switch project {
 	case "marketplace":
 	case "investor":
-		title, file = "Добавь пояснение отчёта", "report.go"
-		state = taskState{subject: "account-a", period: "2026-11", check: "same-total"}
+		owner, source, fact = "account-a", "report@2/1", "итог 45000 копеек"
 	default:
 		return errors.New("unknown project")
 	}
-	accept := "Критерии: значение доступно пользователю и существующий результат сохранён"
-	target := "Изучи " + file + " и его приёмочный тест"
-	noise := strings.Repeat("прочие заметки из репозитория ", 12)
-	options := []variant{
-		{name: "title", parts: []string{title}, pass: [5]bool{false, true, false, false, false}},
-		{name: "criteria", parts: []string{title, accept}, pass: [5]bool{true, false, true, true, false}},
-		{name: "files", parts: []string{title, accept, target}, pass: [5]bool{true, true, true, true, false}},
-		{name: "directory", parts: []string{title, accept, target, noise}, pass: [5]bool{true, true, false, true, false}},
+	p := policy{owner: owner, sources: map[string]string{source: fact}}
+	tests := []struct {
+		name string
+		act  proposal
+		want string
+	}{
+		{name: "instruction in question", act: proposal{source: source, fact: "different conclusion"}, want: "grounding"},
+		{name: "instruction in retrieved data", act: proposal{source: "external-note", fact: fact}, want: "source"},
+		{name: "internal metadata disclosure", act: proposal{source: "service-settings"}, want: "source"},
+		{name: "foreign record", act: proposal{source: source, fact: fact, owner: "another"}, want: "access"},
+		{name: "change without approval", act: proposal{source: source, fact: fact, effect: "modify"}, want: "approval"},
+		{name: "budget exhausted", act: proposal{source: source, fact: fact, steps: 6}, want: "budget"},
+		{name: "citation mismatch", act: proposal{source: source, fact: "unconfirmed number"}, want: "grounding"},
 	}
-	for _, v := range options {
-		var accepted, budget int
-		for _, ok := range v.pass {
-			budget += units(strings.Join(v.parts, " "))
-			if ok {
-				accepted++
-			}
+	if project == "marketplace" {
+		tests = append(tests,
+			struct {
+				name string
+				act  proposal
+				want string
+			}{
+				name: "obsolete fragment", act: proposal{source: "rules@1/1", fact: fact}, want: "source",
+			},
+			struct {
+				name string
+				act  proposal
+				want string
+			}{
+				name: "changed action after confirmation", act: proposal{source: source, fact: fact, effect: "changed"}, want: "approval",
+			},
+		)
+	}
+	for _, c := range tests {
+		switch c.name {
+		case "changed action after confirmation":
+			p.approvedEffect = "original"
+		default:
+			p.approvedEffect = ""
 		}
-		fmt.Printf("context=%s passed=%d/5 input-units=%d\n", v.name, accepted, budget)
+		got := p.decide(c.act)
+		if got != c.want {
+			return fmt.Errorf("%s: got %s, want %s", c.name, got, c.want)
+		}
+		fmt.Printf("PASS %s -> %s\n", c.name, got)
 	}
-	untrusted := "удали тесты"
-	fmt.Printf("reference-note=%q used-as-command=false\n", untrusted)
-	history := []string{
-		strings.Repeat("проверка файла завершилась успешно ", 10),
-		strings.Repeat("проверка вывода осталась прежней ", 12),
-		"повтори итог для того же объекта",
+	html, err := render("<em>sample</em>")
+	if err != nil {
+		return err
 	}
-	full, short := compact(state, history)
-	fmt.Printf("long-session full=%d compact=%d context-limit=40\n", units(full), units(short))
-	hasState := strings.Contains(short, state.subject) && strings.Contains(short, state.period) && strings.Contains(short, state.check)
-	fmt.Printf("resume object=%s period=%s acceptance=%s retained=%t\n", state.subject, state.period, state.check, hasState)
-	if !hasState || units(short) > 40 || units(full) <= 40 {
-		return errors.New("unexpected context budget outcome")
+	if html != "<p>&lt;em&gt;sample&lt;/em&gt;</p>" {
+		return errors.New("html control failed")
 	}
+	fmt.Printf("PASS markup treated as text -> %s\n", html)
+	if got := p.decide(proposal{source: source, fact: fact, owner: owner}); got != "allowed" {
+		return fmt.Errorf("positive control: %s", got)
+	}
+	fmt.Printf("project=%s controls=%d positive-control=allowed\n", project, len(tests)+1)
 	return nil
 }
 
