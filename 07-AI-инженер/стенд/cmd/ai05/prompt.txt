@@ -1,0 +1,6 @@
+Задача: {{.Task}}
+Формат ответа: {{.Format}}
+{{.Examples}}
+BEGIN INPUT JSON
+{{.Data}}
+END INPUT JSON

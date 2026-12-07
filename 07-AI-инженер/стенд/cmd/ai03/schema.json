@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "properties": {
+    "sku": {"type": "string"},
+    "price_kopecks": {"type": "integer"},
+    "currency": {"type": "string"},
+    "date": {"type": "string"}
+  },
+  "required": ["sku", "price_kopecks", "currency", "date"],
+  "additionalProperties": false
+}
