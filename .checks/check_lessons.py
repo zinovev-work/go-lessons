@@ -19,6 +19,9 @@
   текст     — дубли предложений и слов, смешанные алфавиты в одном слове,
               «вы»-формы (в курсе принято обращение на «ты»), известный мусор.
 Структурные проблемы — FAIL (код выхода 1), текстовые — WARN.
+В кратком итоге отдельно перечислены главы, которые есть в плане, но ещё не написаны:
+уровень можно наполнять по одной главе, они ошибкой не считаются. Состав уровня целиком —
+переходы между главами, оглавление и итоговые файлы — сверяет check_senior.py.
 """
 import re
 import subprocess
@@ -33,6 +36,9 @@ STORY = re.compile(
     r"name\.go|editor-check|shopName|docker-check|site-check",
     re.I,
 )
+# Код главы: буква уровня (у AI-инженера две буквы), номер и необязательная буква
+# вставленной главы — J04a, S18a, AI07a.
+CODE = r"(?:AI|[JMSLTA])\d+[a-z]?"
 JUNK = ["Answer", "repairing", "surprises", "TODO", "FIXME", "QNA", "PART2", "PART3"]
 YOU_PLURAL = re.compile(
     r"\b(?:создайте|нажмите|выберите|запустите|проверьте|откройте|выполните|"
@@ -41,15 +47,31 @@ YOU_PLURAL = re.compile(
     r"убедитесь|повторите|перейдите|откатите|доведите)\b",
     re.I,
 )
-# Тип главы задаёт результат практики: код, измерение или документ (STANDARD.md, «Типы глав»).
+# Тип главы по уровню: (тип по умолчанию, {код главы: тип}). Ключ берётся по точному коду,
+# затем по коду без буквы вставки, поэтому A07a наследует тип A07. Вне словаря — кодовая
+# глава. Новую главу Senior и выше впиши сюда одновременно со строкой в ROADMAP.md
+# (STANDARD.md, «Типы глав»).
+LEVEL_TYPES = {
+    "03": ("эксперимент", {"S18a": "код"}),
+    "04": ("артефакт", {"T04": "эксперимент", "T05": "код"}),
+    "05": ("артефакт", {}),
+    "06": ("код", {"A01": "артефакт", "A02": "артефакт", "A03": "артефакт", "A04": "артефакт",
+                   "A06a": "артефакт", "A09": "артефакт",
+                   "A05": "эксперимент", "A06": "эксперимент", "A07": "эксперимент",
+                   "A08": "эксперимент"}),
+    "07": ("код", {"AI01": "артефакт", "AI22": "артефакт",
+                   "AI09a": "код", "AI10a": "код",
+                   "AI08": "эксперимент", "AI11": "эксперимент", "AI12": "эксперимент",
+                   "AI13": "эксперимент", "AI14": "эксперимент", "AI15": "эксперимент",
+                   "AI16": "эксперимент", "AI18": "эксперимент", "AI21": "эксперимент"}),
+}
+
+
 def chapter_type(path: Path) -> str:
-    level, code = path.parent.parent.name[:2], path.parent.name.split("-")[0]
-    if level == "05" or (level == "04" and code not in ("T04", "T05")) \
-            or (level == "06" and code in ("A01", "A02", "A03", "A04", "A06a", "A09")):
-        return "артефакт"
-    if (level == "03" and code != "S18a") or code in ("T04", "A05", "A06", "A07", "A08"):
-        return "эксперимент"
-    return "код"
+    """Тип главы задаёт результат практики: код, измерение или документ (STANDARD.md, «Типы глав»)."""
+    default, special = LEVEL_TYPES.get(path.parent.parent.name[:2], ("код", {}))
+    code = path.parent.name.split("-")[0]
+    return special.get(code) or special.get(code.rstrip("abcdefghijklmnopqrstuvwxyz")) or default
 
 
 def rubric_rows(raw: str) -> int:
@@ -135,11 +157,48 @@ def roadmap_chapters():
     """Строки плана в порядке чтения, сгруппированные по уровню."""
     levels = {}
     for line in (REPO / "ROADMAP.md").read_text(encoding="utf-8").splitlines():
-        row = re.match(r"^\| \[([JMSLTA]\d+[a-z]?)\. (.*?)\]\((.+?\.md)\) \|", line)
+        row = re.match(r"^\| \[(" + CODE + r")\. (.*?)\]\((.+?\.md)\) \|", line)
         if row:
             code, title, target = row.groups()
             levels.setdefault(target.split("/")[0], []).append((code, title, target))
     return levels
+
+
+def unwritten() -> list[str]:
+    """Уровни, где в плане больше глав, чем написано: по строке на уровень."""
+    out = []
+    for level, chapters in roadmap_chapters().items():
+        missing = [(i, code) for i, (code, _, target) in enumerate(chapters)
+                   if not any((REPO / unquote(target)).parent.glob("*.md"))]
+        if missing:
+            out.append(f"{level}: в плане глав {len(chapters)}, на диске {len(chapters) - len(missing)}, "
+                       f"ещё не написаны {len(missing)} ({spans(missing)})")
+    return out
+
+
+def spans(missing: list) -> str:
+    """Коды ненаписанных глав подряд сжаты в диапазон: AI01–AI02, AI04–AI22."""
+    runs = []
+    for i, code in missing:
+        if runs and i == runs[-1][-1][0] + 1:
+            runs[-1].append((i, code))
+        else:
+            runs.append([(i, code)])
+    shown = [run[0][1] if len(run) == 1 else f"{run[0][1]}–{run[-1][1]}" for run in runs]
+    return ", ".join(shown[:8]) + (", …" if len(shown) > 8 else "")
+
+
+@lru_cache(maxsize=1)
+def pending_theories() -> frozenset:
+    """Файлы теорий глав, которые есть в плане, но ещё не написаны. Ссылка на такую главу
+    в навигации обязательна уже сейчас и заработает, когда глава появится (check_senior.py)."""
+    out = set()
+    for chapters in roadmap_chapters().values():
+        for _, _, target in chapters:
+            theory = (REPO / unquote(target)).resolve()
+            if not any(theory.parent.glob("*.md")):
+                out.add(theory)
+    return frozenset(out)
 
 
 def planned_navigation(nav: str, path: Path) -> str:
@@ -156,7 +215,7 @@ def planned_navigation(nav: str, path: Path) -> str:
             continue
         number, title, target = chapters[neighbor]
         href = "../" + target.split("/", 1)[1]
-        pattern = (r"\[" + prefix + r"(?:[JMSLTA]\d+[a-z]? · [^\]]+|Итоговая работа)"
+        pattern = (r"\[" + prefix + r"(?:" + CODE + r" · [^\]]+|Итоговая работа)"
                    r"\]\(\.\./[^\n]*?\.md\)")
         nav = re.sub(pattern, lambda m: m[0] if m[0].endswith(f"]({href})")
                      else f"[{prefix}{number} · {title}]({href})", nav)
@@ -303,10 +362,12 @@ def check(path: Path) -> tuple[list[str], list[str]]:
             j += 1
         pos = j + 1
         targets.append(raw[i + 2:j])
+    pending = pending_theories()
     for target in targets:
         if re.match(r"^[a-z]+:", target) or ("." not in target and "/" not in target):
             continue
-        if not (path.parent / unquote(target.split("#")[0])).resolve().exists():
+        dest = (path.parent / unquote(target.split("#")[0])).resolve()
+        if not dest.exists() and dest not in pending:
             fail.append(f"битая ссылка: {target}")
 
     rule = FORMAT[ctype].get(kind)
@@ -405,6 +466,8 @@ def main() -> int:
         else:
             done += 1
     print(f"уроков-файлов: {len(files)}, в новом формате: {done}, ждут переработки: {todo}")
+    for line in unwritten():
+        print(line)
     return 0
 
 
