@@ -30,6 +30,8 @@ tags:
 
 ## Опыт с холодным ключом
 
+> **Основной путь курса — на Go:** готовый Go-клиент RESP2 с TTL jitter, negative caching, тестом под `-race` и `compose.yaml` лежит в [Go-стенде](пример/go) (см. раздел «Go-клиент поверх того же контракта» ниже). Скрипт [price.py](пример/price.py) сохранён ниже только как дополнительный иллюстративный вариант.
+
 Выполни `docker run --rm -d --name shop-cache redis:7-alpine`, затем
 `docker exec -it shop-cache redis-cli`. В приглашении клиента введи команды по одной.
 
@@ -247,6 +249,29 @@ PY
 ### Разбери пограничный запрос
 
 Если пауза между UPDATE и GET случайно превысила пять секунд, следующий ответ сразу окажется свежим. Запиши TTL перед чтением через docker exec "$CACHE_CONTAINER" redis-cli TTL price:A:RUB. Значение −2 означает, что ключ уже исчез. Запусти опыт заново в отдельном свежем кэше и выполни первые команды одним блоком.
+
+## Go-клиент поверх того же контракта
+
+В реальном сервисе приложение не запускает `docker exec redis-cli`, а держит пул TCP-соединений по протоколу RESP2/RESP3. В папке [Go-стенд](пример/go) собран готовый Go-модуль ([cache.go](пример/go/cache.go) и [cache_test.go](пример/go/cache_test.go)), который проверяет тот же сценарий без внешних зависимостей:
+
+- интерфейс `Store` (`Get`, `SetEX`) напрямую соответствует операциям `*redis.Client` из `github.com/redis/go-redis/v9`;
+- `RESPClient` реализует реальное кадрирование RESP2 (`GET`, `SET key val EX sec`, различение `$-1\r\n` как `ErrMiss` и сетевого сбоя) поверх любого `net.Conn` — для контейнера это `net.DialTimeout("tcp", "127.0.0.1:6379", time.Second)`, а в тесте поток в памяти `net.Pipe()`;
+- `PriceCache` добавляет **TTL jitter** (`rand.N(jitter)` из `math/rand/v2`) и **negative caching** (короткий ключ `"absent"` для несуществующего `Q:RUB`), а при остановке Redis продолжает отдавать ответ из источника (`Origin: "unavailable"`).
+
+Запусти проверку с детектором гонок:
+
+```sh
+cd пример/go
+go vet ./... && go test -race -v -count=1 ./...
+```
+
+```text
+=== RUN   TestPriceCacheLifecycle
+    cache_test.go:174: verified: hit/zero/negative_hit/ttl/fallback reads=5
+--- PASS: TestPriceCacheLifecycle (0.00s)
+PASS
+ok  	example.com/rediscache	1.374s
+```
 
 ## Что получилось
 

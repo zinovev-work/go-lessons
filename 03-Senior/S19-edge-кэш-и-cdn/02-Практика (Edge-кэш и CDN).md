@@ -30,6 +30,8 @@ tags:
 
 ## С чего начинаем
 
+> **Основной путь курса — на Go:** обработчики `Origin` и `EdgeProxy` с `Cache-Control`, изоляцией `/orders/me`, `ETag` и проверкой 503 при сбое реализованы на Go (`net/http` + `httptest`) в [Go-стенде](стенд/go) (раздел «Go-стенд origin и edge-кэша» ниже). Скрипт [edge.py](стенд/edge.py) оставлен как вспомогательный вариант.
+
 В J30 страница и статика отдавались приложением. Здесь выделим два HTTP-адреса на
 loopback: один выдаёт HTML, CSS и две контрольные страницы, второй принимает все
 внешние чтения. Это отдельный опыт с поведением HTTP перед витриной. В нём нет записи
@@ -191,6 +193,23 @@ after expiry {"version":2,"value":0} after outage 503 source unavailable
 и число обращений к origin за одинаковый интервал. В этом опыте доказательство
 механизма — число фактических обращений; скорости loopback ничего не говорят о
 задержке до регионального CDN.
+
+## Go-стенд origin и edge-кэша
+
+Обработчики origin и обратного edge-прокси с `Cache-Control`, изоляцией личного маршрута `/orders/me`, `ETag` и проверкой протухания TTL перед отключением origin реализованы на Go (`net/http` + `httptest`) в [Go-стенд](стенд/go) ([edge.go](стенд/go/edge.go), [edge_test.go](стенд/go/edge_test.go)):
+
+```sh
+cd стенд/go
+go vet ./... && go test -race -v -count=1 ./...
+```
+
+```text
+=== RUN   TestEdgeCacheStaticPersonalIsolationAndExpiry
+    edge_test.go:77: verified: css_hits=1 me_hits=2 outage_status=503
+--- PASS: TestEdgeCacheStaticPersonalIsolationAndExpiry (0.00s)
+PASS
+ok  	example.com/edgecache	1.250s
+```
 
 ## Что получилось
 

@@ -30,6 +30,8 @@ tags:
 
 ## Локальная загрузка и сверка содержимого
 
+> **Основной путь курса — на Go:** полный Go-стенд S3-загрузчика (`HEAD → условный PUT → SHA-256 → ready`) и `compose.yaml` лежат в [Go-стенде](пример/go) (разбор запуска ниже в разделе «Go-клиент и docker compose для S3»). Старый CLI-скрипт [archive.py](пример/archive.py) оставлен ниже только как вспомогательный вариант.
+
 Чтобы исследовать S3 API, используй S3Mock. В рабочем каталоге создай prices.csv и запусти
 `docker run --rm -d --name shop-s3 -p 127.0.0.1:9090:9090 adobe/s3mock`. Команды ниже используют
 AWS CLI в терминале. Параметр --no-sign-request подходит для этого эмулятора, регион и endpoint
@@ -278,6 +280,23 @@ python3 object_control.py audit-14 report.csv
 audit-14 53 ready
 состояние ready байт 53 ожидалось 53
 совпали три отпечатка True
+```
+
+## Go-клиент и docker compose для S3
+
+Тот же контракт загрузки (`HEAD → условный PUT → проверка SHA-256 по GET → ready`) реализован на чистом Go в [Go-стенд](пример/go) ([archive.go](пример/go/archive.go), [archive_test.go](пример/go/archive_test.go), [compose.yaml](пример/go/compose.yaml)). В рабочем сервисе поверх этого же S3-совместимого HTTP API обычно подключают `github.com/aws/aws-sdk-go-v2/service/s3`, а здесь транспорт подменяется в памяти без внешнего брокера или запускается против `docker compose up -d`:
+
+```sh
+cd пример/go
+go vet ./... && go test -race -v -count=1 ./...
+```
+
+```text
+=== RUN   TestS3CrashRecoveryAndTamperDetection
+    archive_test.go:99: verified: puts=1 status=ready size=24
+--- PASS: TestS3CrashRecoveryAndTamperDetection (0.00s)
+PASS
+ok  	example.com/s3archive	1.304s
 ```
 
 ## Что получилось

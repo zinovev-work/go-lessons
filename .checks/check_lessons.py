@@ -36,8 +36,8 @@ STORY = re.compile(
     r"name\.go|editor-check|shopName|docker-check|site-check",
     re.I,
 )
-# Код главы состоит из префикса уровня и двух цифр.
-CODE = r"(?:AI|[JMSLTA])[0-9]{2}"
+# Код главы состоит из префикса уровня, двух цифр и необязательной буквы для промежуточных глав.
+CODE = r"(?:AI|[JMSLTA])[0-9]{2}[a-z]?"
 JUNK = ["Answer", "repairing", "surprises", "TODO", "FIXME", "QNA", "PART2", "PART3"]
 YOU_PLURAL = re.compile(
     r"\b(?:создайте|нажмите|выберите|запустите|проверьте|откройте|выполните|"
@@ -57,7 +57,7 @@ LEVEL_TYPES = {
                    "A07": "артефакт", "A11": "артефакт",
                    "A05": "эксперимент", "A06": "эксперимент", "A08": "эксперимент",
                    "A09": "эксперимент", "A10": "эксперимент"}),
-    "07": ("код", {"AI01": "артефакт", "AI25": "артефакт",
+    "07": ("код", {"AI01": "артефакт", "AI21a": "артефакт", "AI25": "артефакт",
                    "AI10": "код", "AI11": "эксперимент", "AI13": "код",
                    "AI08": "эксперимент", "AI14": "эксперимент", "AI15": "эксперимент",
                    "AI16": "эксперимент", "AI17": "эксперимент", "AI18": "эксперимент",
@@ -174,7 +174,7 @@ def renumbered_codes() -> dict:
     current = {chapter_key(target): code for chapters in roadmap_chapters().values()
                for code, _, target in chapters}
     previous = {code: current.get(chapter_key(target), code)
-                for code, _, target in roadmap_rows(head_text("ROADMAP.md"), CODE + r"[a-z]?")}
+                for code, _, target in roadmap_rows(head_text("ROADMAP.md"), CODE)}
     return {old: new for old, new in previous.items() if old != new}
 
 
@@ -308,7 +308,7 @@ def check(path: Path) -> tuple[list[str], list[str]]:
     nav, nav_old = nav_block(raw), nav_block(old)
     if nav_old:
         codes = renumbered_codes()
-        nav_old = re.sub(r"\b" + CODE + r"[a-z]?\b", lambda match: codes.get(match[0], match[0]), nav_old)
+        nav_old = re.sub(r"\b" + CODE + r"\b", lambda match: codes.get(match[0], match[0]), nav_old)
     if not nav:
         if kind not in LEVEL_FILES:
             fail.append("нет блока «## Навигация»")

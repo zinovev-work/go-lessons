@@ -33,6 +33,8 @@ tags:
 
 ## Две доставки в одном разделе
 
+> **Основной путь курса — на Go:** потребитель с транзакционным `inbox`, `DisableAutoCommit`, проверкой конфликта полезной нагрузки и `compose.yaml` для Kafka лежит в [Go-стенде](пример/go) (см. раздел «Go-стенд потребителя и docker compose» ниже). Скрипт [worker.py](пример/worker.py) оставлен только как дополнительный стенд.
+
 Запусти `docker run --rm -d --name shop-kafka apache/kafka:4.0.2`. Командой
 `docker logs shop-kafka` посмотри ход старта. Войди внутрь через `docker exec -it shop-kafka sh`.
 Сервер и клиент теперь видят один и тот же адрес localhost. Эти команды используют инструменты из
@@ -266,6 +268,25 @@ sqlite3 -separator " " shop.db 'SELECT owner,amount FROM balances; SELECT count(
 ```
 
 В worker.py число poll рассчитано на исходную серию. После успешного конца все её записи подтверждены. Для повторения с нуля используй отдельный свежий брокер и пустую папку базы; для проверки отказа нужен прежний checkpoint.
+
+## Go-стенд потребителя и docker compose
+
+Тот же сценарий работы consumer group реализован на Go в [Go-стенд](пример/go) ([consumer.go](пример/go/consumer.go), [consumer_test.go](пример/go/consumer_test.go)):
+- брокер для ручного прогона поднимается одной командой через [compose.yaml](пример/go/compose.yaml) (`docker compose up -d`) без длинного `docker run`;
+- в `ProcessOnce` проверяются транзакционное применение `inbox`, падение до `Commit`, повторное чтение `offset 0`, прикладной дубль `offset 1`, конфликт содержимого под тем же `event_id` без сдвига offset и отмена по `ctx.Done()`.
+
+```sh
+cd пример/go
+go vet ./... && go test -race -v -count=1 ./...
+```
+
+```text
+=== RUN   TestConsumerCrashDuplicateAndConflict
+    consumer_test.go:116: verified: replay=ok dup=ok conflict_stopped_at=2 balance=3 inbox=1
+--- PASS: TestConsumerCrashDuplicateAndConflict (0.00s)
+PASS
+ok  	example.com/kafkaconsumer	1.268s
+```
 
 ## Что получилось
 

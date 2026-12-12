@@ -29,7 +29,7 @@ import sys
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-CODE = r"(?:AI|[JMSLTA])[0-9]{2}"             # так же, как в check_lessons.py
+CODE = r"(?:AI|[JMSLTA])[0-9]{2}[a-z]?"             # так же, как в check_lessons.py
 CHAPTER_DIR = re.compile(r"[A-Z]+[0-9]+[A-Za-z]*-.+")
 LEVEL_DIR = re.compile(r"0\d-.+")
 LEVEL_PREFIXES = {"01": "J", "02": "M", "03": "S", "04": "T", "05": "L", "06": "A", "07": "AI"}
@@ -81,6 +81,29 @@ def written(level: Path) -> list:
                   if d.is_dir() and CHAPTER_DIR.fullmatch(d.name) and any(d.glob("*.md")))
 
 
+def valid_code_sequence(codes: list, prefix: str) -> bool:
+    """Проверить подряд идущие номера с необязательными буквенными подглавами (например, AI06a)."""
+    expected_num = 1
+    last_num = 0
+    next_letter = "a"
+    for code in codes:
+        m = re.fullmatch(re.escape(prefix) + r"([0-9]{2})([a-z]?)", code)
+        if not m:
+            return False
+        num, letter = int(m[1]), m[2]
+        if not letter:
+            if num != expected_num:
+                return False
+            last_num = num
+            expected_num += 1
+            next_letter = "a"
+        else:
+            if num != last_num or letter != next_letter:
+                return False
+            next_letter = chr(ord(next_letter) + 1)
+    return expected_num > 1
+
+
 def check_level(level: Path, chapters: list) -> list:
     """Проблемы уровня: пустой список значит, что состав, переходы и ссылки в норме."""
     bad = []
@@ -111,8 +134,8 @@ def check_level(level: Path, chapters: list) -> list:
     # Состав: план, оглавление уровня, диск и строка в корневом README.md.
     codes = [code for code, _, _ in chapters]
     prefix = LEVEL_PREFIXES[level.name[:2]]
-    if codes != [f"{prefix}{number:02d}" for number in range(1, len(codes) + 1)]:
-        bad.append(f"уроки уровня должны идти подряд с {prefix}01")
+    if not valid_code_sequence(codes, prefix):
+        bad.append(f"уроки уровня должны идти подряд с {prefix}01 (допустимы промежуточные с буквой)")
     unknown = [d.name for d, name in zip(written(level), names) if name not in codes]
     if unknown:
         bad.append("главы на диске отсутствуют в плане ROADMAP.md: " + ", ".join(unknown))

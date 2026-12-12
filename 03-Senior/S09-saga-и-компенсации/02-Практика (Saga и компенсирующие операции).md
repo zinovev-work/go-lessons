@@ -26,6 +26,8 @@ tags:
 
 ## С чего начинаем
 
+> **Основной путь курса — на Go:** полный автомат состояний саги, идемпотентный `Reserve`/`CompensateRelease` и защита оплаченного резерва при потерянном ответе шлюза реализованы в [Go-стенде](go) (`go test -race -v -count=1 ./...`). Скрипт [saga.py](saga.py) сохранён ниже только как дополнительный CLI-стенд на SQLite.
+
 Используй правило повтора из S08, но выдели отдельные состояния у двух владельцев.
 coordinator.db хранит команды и историю. quota.db принадлежит складу. В этой модели отказ
 оплаты окончательный, а потери ответов воспроизводятся завершением дочернего процесса после
@@ -353,6 +355,23 @@ python3 saga.py shop "$RUN/repaired"
 
 Сравни конечные ключи и суммы с первой исправной серией. Время и порядок
 независимых запросов могут отличаться.
+
+## Go-стенд саги и идемпотентной компенсации
+
+Полный автомат состояний саги (`reserve_requested → reserved → release_requested → cancelled`), повтор резервирования при потере ответа, двойная доставка `CompensateRelease` и защита оплаченного резерва при потерянном ответе шлюза (`ErrAlreadyPaid`) собраны на Go в [Go-стенд](go) ([saga.go](go/saga.go), [saga_test.go](go/saga_test.go)):
+
+```sh
+cd go
+go vet ./... && go test -race -v -count=1 ./...
+```
+
+```text
+=== RUN   TestSagaDeclineCompensationIdempotencyAndLostPayReply
+    saga_test.go:56: verified: cancelled_free=10 paid_free=6 paid_hold=reserved
+--- PASS: TestSagaDeclineCompensationIdempotencyAndLostPayReply (0.00s)
+PASS
+ok  	example.com/sagacheck	1.254s
+```
 
 ## Что получилось
 

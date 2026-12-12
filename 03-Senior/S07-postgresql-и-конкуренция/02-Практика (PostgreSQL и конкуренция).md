@@ -24,6 +24,8 @@ tags:
 
 ## С чего начинаем
 
+> **Основной путь курса — на Go + PostgreSQL (`psql`/Compose):** гонка блокировок и условного `UPDATE` проверяется на Go в [Go-стенде](go) (`go test -race -v -count=1 ./...`) и в двух сессиях `psql` ниже. Вспомогательный скрипт [stock.py](stock.py) оставлен ниже только как альтернативный генератор нагрузки.
+
 После S06 у тебя есть опыт с чтением больших таблиц. Вернись к короткой транзакции заказа
 M10. Для управляемой гонки скрипт создаёт таблицы stock и approvals в отдельном PostgreSQL
 17. У двух сессий один ресурс и разные ключи. Третья сессия только наблюдает блокировки.
@@ -191,6 +193,23 @@ ValueError: продано больше начального остатка
 Остаток плюс число проданных единиц должен совпасть с начальной единицей. Два нулевых
 остатка в двух прогонах означают разные исходы, если в одном из них появились две
 квитанции.
+
+## Go-стенд конкуренции за остаток и docker compose
+
+Тот же опыт конкурентных гонок (`ModeStale` с двойным подтверждением против `ModeConditional`, `ModeLockedRead` и отката первой транзакции) реализован на Go в [Go-стенд](go) ([stock.go](go/stock.go), [stock_test.go](go/stock_test.go), [compose.yaml](go/compose.yaml)):
+
+```sh
+cd go
+go vet ./... && go test -race -v -count=1 ./...
+```
+
+```text
+=== RUN   TestConcurrentStockModes
+    stock_test.go:65: verified: stale_oversell=2 conditional=1_winner rollback_handoff=[r2]
+--- PASS: TestConcurrentStockModes (0.00s)
+PASS
+ok  	example.com/pgrace	1.383s
+```
 
 ## Что получилось
 
