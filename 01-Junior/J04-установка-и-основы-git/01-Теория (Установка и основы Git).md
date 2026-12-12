@@ -283,6 +283,17 @@ git config user.email "anna@example.com"
 | `CONFLICT (content): Merge conflict in …` | Конфликт слияния | Разрешить по шагам из раздела о слиянии |
 | `Please tell me who you are` | Не заданы имя и почта | Две команды `git config` |
 
+## Разбери ситуацию
+
+В файле было A. Ты записал B, выполнил `git add`, затем записал C. Что попадёт в обычный `git commit` без дополнительных аргументов?
+
+<details>
+<summary>Сверить рассуждение</summary>
+
+B. Сравни `git diff --staged` (переход A → B) и `git diff` (B → C). После коммита C останется в рабочем каталоге. Чтобы включить C, повтори добавление файла до коммита.
+
+</details>
+
 ## Хочу знать больше
 
 <details>
